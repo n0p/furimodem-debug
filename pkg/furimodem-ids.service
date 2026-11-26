@@ -1,0 +1,13 @@
+[Unit]
+Description=FuriModem IDS (logd + trazas DHL del módem + monitor AT)
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/fmd-ids
+Restart=always
+RestartSec=5
+# 75 = ya hay un IDS en marcha (este u otro, p. ej. lppguard-ids): no reintentar
+RestartPreventExitStatus=75
+
+[Install]
+WantedBy=default.target

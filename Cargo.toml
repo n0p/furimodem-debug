@@ -1,0 +1,47 @@
+[package]
+name = "furimodem"
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[features]
+gui = ["dep:gtk", "dep:adw", "tracedb"]
+tracedb = []
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", optional = true }
+adw = { package = "libadwaita", version = "0.7", optional = true, features = ["v1_5"] }
+
+[lib]
+name = "furimodem"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fmd-ids"
+path = "src/bin/ids.rs"
+
+[[bin]]
+name = "fmd-dump"
+path = "src/bin/dump.rs"
+
+[[bin]]
+name = "fmd-gui"
+path = "src/bin/gui.rs"
+required-features = ["gui"]
+
+# usa furimodem::tracedb, que sólo existe con esa feature
+[[example]]
+name = "unknown"
+required-features = ["tracedb"]
+
+# usa GeoClue y oFono por gio
+[[example]]
+name = "muestra_red"
+required-features = ["gui"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# panic = "abort"
+strip = true

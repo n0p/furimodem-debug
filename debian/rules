@@ -1,0 +1,75 @@
+#!/usr/bin/make -f
+# Compila con cargo contra las fuentes vendorizadas (sin red) y, si el host
+# no es la máquina de compilación, cruzado (dpkg-buildpackage -a arm64).
+include /usr/share/dpkg/architecture.mk
+
+RUST_TARGET := $(DEB_HOST_GNU_TYPE)
+ifeq ($(DEB_HOST_ARCH),arm64)
+RUST_TARGET := aarch64-unknown-linux-gnu
+else ifeq ($(DEB_HOST_ARCH),amd64)
+RUST_TARGET := x86_64-unknown-linux-gnu
+else ifeq ($(DEB_HOST_ARCH),armhf)
+RUST_TARGET := armv7-unknown-linux-gnueabihf
+endif
+RUST_TARGET_UC := $(shell echo $(RUST_TARGET) | tr a-z- A-Z_)
+TARGET_DIR := target/$(RUST_TARGET)/release
+DESTDIR := debian/furimodem-debug
+
+export CARGO_HOME := $(CURDIR)/debian/cargo_home
+export CARGO_TARGET_$(RUST_TARGET_UC)_LINKER := $(DEB_HOST_GNU_TYPE)-gcc
+ifneq ($(DEB_BUILD_GNU_TYPE),$(DEB_HOST_GNU_TYPE))
+export PKG_CONFIG := $(DEB_HOST_GNU_TYPE)-pkg-config
+export PKG_CONFIG_ALLOW_CROSS := 1
+endif
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	# fuentes vendorizadas: la ruta en config.toml es relativa al propio
+	# fichero, así que va absoluta
+	mkdir -p $(CARGO_HOME)
+	printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "%s/vendor"\n' "$(CURDIR)" > $(CARGO_HOME)/config.toml
+	cargo build --release --offline --features gui --target $(RUST_TARGET)
+
+override_dh_auto_test:
+	# los tests del lib se ejecutan en el host de compilación (no cruzado)
+	true
+
+override_dh_auto_install:
+	install -Dm755 $(TARGET_DIR)/fmd-gui  $(DESTDIR)/usr/bin/fmd-gui
+	install -Dm755 $(TARGET_DIR)/fmd-dump $(DESTDIR)/usr/bin/fmd-dump
+	install -Dm755 $(TARGET_DIR)/fmd-ids  $(DESTDIR)/usr/bin/fmd-ids
+	install -Dm755 pkg/fmd-lxc $(DESTDIR)/usr/libexec/furimodem-debug/fmd-lxc
+	install -Dm755 pkg/fmd-modem-image $(DESTDIR)/usr/libexec/furimodem-debug/fmd-modem-image
+	install -Dm755 pkg/lppguard-tech.sh $(DESTDIR)/usr/libexec/furimodem-debug/lppguard-tech.sh
+	install -Dm755 scripts/s3put.py $(DESTDIR)/usr/libexec/furimodem-debug/s3put.py
+	install -Dm644 pkg/io.furios.FuriModem.policy $(DESTDIR)/usr/share/polkit-1/actions/io.furios.FuriModem.policy
+	install -Dm644 pkg/furimodem-ids.service $(DESTDIR)/usr/lib/systemd/user/furimodem-ids.service
+	install -Dm644 furimodem-debug.desktop $(DESTDIR)/usr/share/applications/furimodem-debug.desktop
+	install -d $(DESTDIR)/usr/share/furimodem-debug/filters
+	install -m644 data/filters/*.bin $(DESTDIR)/usr/share/furimodem-debug/filters/
+
+# La unidad de usuario furimodem-ids se instala pero no se habilita: el IDS se
+# arranca/para y se habilita desde la pestaña IDS de fmd-gui (systemctl --user).
+# dh_installsystemduser no tiene --no-start: en compat 13 no genera código de
+# arranque/parada para unidades de usuario (eso empieza en compat 14), así que
+# basta con --no-enable. Quitar la habilitación global que dejaba 0.1.0 lo hace
+# debian/furimodem-debug.postinst.
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo_home
+
+# dh_clean borra todos los *.orig del árbol, y cargo comprueba los
+# vendor/*/Cargo.toml.orig contra .cargo-checksum.json
+override_dh_clean:
+	dh_clean -XCargo.toml.orig
+
+# el binario ya sale sin símbolos (strip = true en Cargo.toml)
+override_dh_strip:
+	true
+
+override_dh_dwz:
+	true

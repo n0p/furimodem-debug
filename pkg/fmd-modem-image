@@ -1,0 +1,239 @@
+#!/bin/sh
+# fmd-modem-image - activa o desactiva el falseo LPP del módem escribiendo una
+# imagen md1img en md1img_a (FuriPhone FLX1, MT6877).
+#
+#   fmd-modem-image stock         # desactivar: imagen de serie del sistema
+#   fmd-modem-image apply <img>   # escribir otra imagen (ruta absoluta)
+#
+# Se invoca con pkexec (acción polkit io.furios.FuriModem.ModemImage, con
+# contraseña de administrador). pkexec limpia el entorno y cambia al $HOME de
+# root: por eso <img> tiene que ser una ruta absoluta.
+#
+# Contrato con fmd-gui (no cambiarlo sin cambiar la GUI):
+#   * mientras trabaja, líneas "paso: ...";
+#   * al final, exactamente una línea "ok: ..." (sale con 0) o "error: ..."
+#     (sale con 1). Si escribe, la línea ok acaba en "reinicia para aplicar".
+#
+# Qué garantiza:
+#   * sólo escribe en md1img_a, y sólo si el teléfono arranca del slot a
+#     (androidboot.slot en /proc/cmdline); md1img_b no se toca nunca;
+#   * la imagen de serie es la del paquete krypton-modem-image
+#     (/usr/share/modem-image/modem.img), sin hash fijo: vale aunque el
+#     paquete se actualice;
+#   * "apply" sólo acepta una imagen del mismo tamaño que la de serie y con la
+#     misma cabecera md1img (magic 0x58881688, nombre "md1rom", magic
+#     extendido 0x58891689);
+#   * la imagen se copia antes a un directorio privado de root dentro de
+#     /run/md1img y se comprueba y escribe desde esa copia: lo que se
+#     comprueba es exactamente lo que se escribe;
+#   * si md1img_a ya tiene esa imagen no escribe nada (ok);
+#   * con --si-es <sha256> sólo escribe si md1img_a sigue teniendo esa imagen
+#     (lo comprueba con el cerrojo común cogido, tras la contraseña);
+#   * escribe con dd conv=fsync, vuelve a leer la partición (sin caché) y
+#     compara el sha256; si no coincide da error y dice cómo restaurar, sin
+#     reintentar ni deshacer nada por su cuenta;
+#   * si escribe bien deja /run/md1img/pending con "<sha256 nuevo>
+#     furimodem-debug": md1img sólo la lee el bootloader, así que hasta
+#     reiniciar el módem sigue con la imagen anterior (/run se vacía al
+#     arrancar).
+#
+# Contrato con las otras apps que escriben md1img (lppguard): todas usan el
+# mismo directorio /run/md1img/ (root, 755):
+#   * write.lock: flock no bloqueante desde antes de leer la partición hasta
+#     dejar la marca; si lo tiene otra (o este mismo script en otra
+#     ejecución), sale con "error: otra app está escribiendo md1img; espera a
+#     que acabe" sin tocar nada. El fichero no se borra ni se trunca nunca
+#     (el cerrojo es del inodo);
+#   * pending: "<sha256> <app>" tras una escritura verificada (aquí la app es
+#     furimodem-debug); lppguard-tech.sh lo saca como pendiente-reinicio y
+#     pendiente-de;
+#   * stock-sha256: la caché del sha256 de la imagen de serie
+#     (lppguard-tech.sh).
+#
+# Pruebas (scripts/test-modem-image.sh, en el PC contra ficheros): SÓLO si NO
+# se ejecuta como root se pueden cambiar las rutas con FMD_MODEM_PART,
+# FMD_MODEM_STOCK, FMD_RUN_DIR (en vez de /run/md1img) y FMD_CMDLINE. Como
+# root (pkexec, sudo -E...) se ignoran y el PATH se fija, así que no se puede
+# redirigir a otro sitio.
+set -u
+
+PART_REAL=/dev/disk/by-partlabel/md1img_a
+STOCK_REAL=/usr/share/modem-image/modem.img
+RUN_REAL=/run/md1img
+APP=furimodem-debug
+CMDLINE_REAL=/proc/cmdline
+
+paso() { echo "paso: $*"; }
+fin_ok() { echo "ok: $*"; exit 0; }
+fin_error() { echo "error: $*"; exit 1; }
+
+if [ "$(id -u)" = 0 ]; then
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin
+    export PATH
+    ROOT=1
+    PART=$PART_REAL
+    STOCK=$STOCK_REAL
+    RUN=$RUN_REAL
+    CMDLINE=$CMDLINE_REAL
+else
+    ROOT=0
+    PART=${FMD_MODEM_PART:-}
+    STOCK=${FMD_MODEM_STOCK:-$STOCK_REAL}
+    RUN=${FMD_RUN_DIR:-$RUN_REAL}
+    CMDLINE=${FMD_CMDLINE:-$CMDLINE_REAL}
+    [ -n "$PART" ] || fin_error "hace falta root: pkexec /usr/libexec/furimodem-debug/fmd-modem-image $*"
+fi
+umask 077
+MARCA=$RUN/pending
+
+uso() { fin_error "uso: fmd-modem-image [--si-es <sha256>] stock | fmd-modem-image [--si-es <sha256>] apply <imagen>"; }
+# --si-es <sha256>: escribir sólo si md1img_a sigue teniendo esa imagen. La
+# GUI pasa el sha de lo que el usuario confirmó: se comprueba con el cerrojo
+# común cogido, después de la contraseña de pkexec, así que si otra app ha
+# escrito entretanto no se pisa su cambio.
+SI_ES=
+if [ "${1:-}" = --si-es ]; then
+    [ $# -ge 2 ] || uso
+    SI_ES=$2
+    shift 2
+    case "$SI_ES" in
+        *[!0-9a-f]*|"") fin_error "--si-es necesita un sha256 (64 caracteres hex en minúscula)" ;;
+    esac
+    [ ${#SI_ES} -eq 64 ] || fin_error "--si-es necesita un sha256 (64 caracteres hex en minúscula)"
+fi
+case "${1:-}" in
+    stock)
+        [ $# -eq 1 ] || uso
+        SRC=$STOCK
+        QUE="imagen de serie" ;;
+    apply)
+        [ $# -eq 2 ] || uso
+        SRC=$2
+        QUE="imagen $(basename -- "$SRC")"
+        case "$SRC" in /*) ;; *) fin_error "la imagen tiene que ir con ruta absoluta: $SRC" ;; esac ;;
+    *) uso ;;
+esac
+
+RESTAURAR="para volver a la imagen de serie: pkexec /usr/libexec/furimodem-debug/fmd-modem-image stock (o a mano, sin verificación: sudo /usr/libexec/flash-modemimage) y no reiniciar hasta que acabe bien; Linux arranca aunque md1img esté mal, sólo falla el módem"
+
+sha_de() {  # sha_de <fichero> [bytes]  -> sha256 de todo o de los primeros <bytes>
+    if [ $# -eq 2 ]; then
+        head -c "$2" -- "$1" 2>/dev/null | sha256sum | cut -c1-64
+    else
+        sha256sum < "$1" 2>/dev/null | cut -c1-64
+    fi
+}
+cabecera() {  # magic (0x0-0x3) + nombre (0x8-0x27) + magic extendido (0x30-0x33)
+    h=$(od -An -tx1 -N 52 -- "$1" 2>/dev/null | tr -d ' \n')
+    [ ${#h} -eq 104 ] || return 1
+    echo "$(echo "$h" | cut -c1-8)$(echo "$h" | cut -c17-80)$(echo "$h" | cut -c97-104)"
+}
+slot_activo() {  # androidboot.slot=a o androidboot.slot_suffix=_a
+    tr ' ' '\n' < "$CMDLINE" 2>/dev/null |
+        sed -n -e 's/^androidboot\.slot=//p' -e 's/^androidboot\.slot_suffix=_//p' | head -n 1
+}
+corto() { echo "$1" | cut -c1-12; }
+de_quien() {  # " (de <app>)" según la marca pendiente, o nada
+    q=$(sed -n '1s/^[0-9a-f]\{64\}[[:space:]]\{1,\}\([A-Za-z0-9._-]\{1,64\}\)[[:space:]]*$/\1/p' "$MARCA" 2>/dev/null)
+    [ -z "$q" ] || echo " (de $q)"
+}
+
+# --- comprobaciones (no se ha tocado nada todavía) --------------------------
+SLOT=$(slot_activo)
+[ -n "$SLOT" ] || fin_error "no se sabe de qué slot arranca el teléfono (falta androidboot.slot en $CMDLINE); no se escribe nada"
+[ "$SLOT" = a ] || fin_error "el teléfono arranca del slot $SLOT; sólo se escribe md1img_a con el slot a activo (md1img_b no se toca)"
+paso "slot activo: a"
+
+[ -e "$PART" ] || fin_error "no existe la partición $PART; no se escribe nada"
+if [ "$ROOT" = 1 ] && [ ! -b "$PART" ]; then
+    fin_error "$PART no es un dispositivo de bloques; no se escribe nada"
+fi
+
+{ [ -f "$STOCK" ] && [ -r "$STOCK" ]; } ||
+    fin_error "no está la imagen de serie $STOCK (paquete krypton-modem-image); no se escribe nada"
+SIZE=$(stat -L -c %s -- "$STOCK" 2>/dev/null) || fin_error "no se puede leer $STOCK"
+CAB=$(cabecera "$STOCK") || fin_error "no se puede leer la cabecera de $STOCK"
+case "$CAB" in
+    881688586d6431726f6d*) ;;
+    *) fin_error "la imagen de serie $STOCK no tiene cabecera md1img/md1rom; no se escribe nada" ;;
+esac
+
+[ -f "$SRC" ] || fin_error "no existe la imagen $SRC (o no es un fichero normal)"
+N=$(stat -L -c %s -- "$SRC" 2>/dev/null) || fin_error "no se puede leer $SRC"
+[ "$N" = "$SIZE" ] ||
+    fin_error "$SRC mide $N bytes y la imagen de serie $SIZE: no es una imagen md1img para este teléfono"
+[ "$(cabecera "$SRC")" = "$CAB" ] ||
+    fin_error "$SRC no tiene la cabecera md1img de la imagen de serie (magic + md1rom): no se escribe"
+
+if [ -b "$PART" ]; then
+    PSIZE=$(blockdev --getsize64 "$PART" 2>/dev/null) || fin_error "no se puede leer el tamaño de $PART"
+    [ "$PSIZE" -ge "$SIZE" ] 2>/dev/null ||
+        fin_error "$PART mide $PSIZE bytes, menos que la imagen ($SIZE); no se escribe nada"
+fi
+
+# --- cerrojo compartido, copia privada ---------------------------------------
+{ mkdir -p "$RUN" 2>/dev/null && chmod 755 "$RUN" 2>/dev/null; } ||
+    fin_error "no se puede crear $RUN"
+# >> y no >: el fichero no se trunca (puede tenerlo abierto otra app)
+exec 9>> "$RUN/write.lock" || fin_error "no se puede abrir $RUN/write.lock"
+flock -n 9 || fin_error "otra app está escribiendo md1img; espera a que acabe"
+
+TMPD=$(mktemp -d "$RUN/img.XXXXXX") || fin_error "no se puede crear un directorio temporal en $RUN"
+TOCADO=0
+interrumpido() {
+    [ "$TOCADO" = 1 ] || fin_error "interrumpido antes de escribir; md1img_a no se ha tocado"
+    fin_error "interrumpido escribiendo; md1img_a puede haber quedado a medias: $RESTAURAR"
+}
+trap 'rm -rf "$TMPD"' EXIT
+trap interrumpido HUP INT TERM
+IMG=$TMPD/md1img
+
+paso "copiando $QUE ($SRC)"
+cp -- "$SRC" "$IMG" 2>/dev/null || fin_error "no se puede copiar $SRC"
+# lo que vale es la copia: se vuelve a comprobar sobre ella
+{ [ "$(stat -c %s -- "$IMG")" = "$SIZE" ] && [ "$(cabecera "$IMG")" = "$CAB" ]; } ||
+    fin_error "$SRC ha cambiado mientras se copiaba; no se escribe nada"
+NUEVO=$(sha_de "$IMG")
+[ ${#NUEVO} -eq 64 ] || fin_error "no se puede calcular el sha256 de $SRC"
+paso "imagen: $SIZE bytes, sha256 $NUEVO"
+
+paso "leyendo $PART"
+ACTUAL=$(sha_de "$PART" "$SIZE")
+[ ${#ACTUAL} -eq 64 ] || fin_error "no se puede leer $PART; no se escribe nada"
+if [ "$ACTUAL" = "$NUEVO" ]; then
+    if [ -e "$MARCA" ]; then
+        fin_ok "md1img_a ya tiene la $QUE (sha256 $(corto "$NUEVO")…), no se escribe nada; queda pendiente un cambio anterior$(de_quien): reinicia para aplicar"
+    fi
+    fin_ok "md1img_a ya tiene la $QUE (sha256 $(corto "$NUEVO")…), no se escribe nada"
+fi
+
+# lo que se confirmó ya no es lo que hay (otra app ha escrito entretanto); si
+# ya estaba la imagen pedida, arriba se ha dado por buena sin escribir
+if [ -n "$SI_ES" ] && [ "$ACTUAL" != "$SI_ES" ]; then
+    fin_error "md1img_a ha cambiado desde que se comprobó (ahora $(corto "$ACTUAL")…, se confirmó $(corto "$SI_ES")…): la ha escrito otra app; no se escribe nada"
+fi
+
+# --- escritura y verificación -----------------------------------------------
+paso "escribiendo $QUE en $PART (antes: sha256 $(corto "$ACTUAL")…)"
+TOCADO=1
+if ! dd if="$IMG" of="$PART" bs=1M conv=notrunc,fsync > "$TMPD/dd.log" 2>&1; then
+    fin_error "dd ha fallado ($(tail -n 1 "$TMPD/dd.log" 2>/dev/null)); md1img_a puede haber quedado a medias: $RESTAURAR"
+fi
+sync
+# que la lectura de vuelta venga del dispositivo y no de la caché de páginas
+[ -b "$PART" ] && blockdev --flushbufs "$PART" > /dev/null 2>&1
+
+paso "verificando (lectura de vuelta)"
+LEIDO=$(sha_de "$PART" "$SIZE")
+if [ "$LEIDO" != "$NUEVO" ]; then
+    fin_error "la lectura de vuelta no coincide (escrito $(corto "$NUEVO")…, leído $(corto "${LEIDO:-nada}")…): md1img_a puede estar corrupta; $RESTAURAR"
+fi
+
+{ printf '%s %s\n' "$NUEVO" "$APP" > "$MARCA.tmp" && chmod 644 "$MARCA.tmp" && mv -f "$MARCA.tmp" "$MARCA"; } ||
+    fin_error "md1img_a escrita y verificada, pero no se pudo crear $MARCA; reinicia para aplicar"
+paso "marca de reinicio pendiente: $MARCA"
+
+if [ "${1}" = stock ]; then
+    fin_ok "imagen de serie escrita en md1img_a y verificada (sha256 $(corto "$NUEVO")…): el falseo queda desactivado al reiniciar; reinicia para aplicar"
+fi
+fin_ok "$QUE escrita en md1img_a y verificada (sha256 $(corto "$NUEVO")…); reinicia para aplicar"

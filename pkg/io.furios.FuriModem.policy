@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>FuriModem Debug</vendor>
+  <vendor_url>https://github.com/n0p/furimodem-debug</vendor_url>
+
+  <!-- El ejecutable anotado debe ser el que se pasa a pkexec; por eso se
+       invoca el wrapper /usr/libexec/furimodem-debug/fmd-lxc y no lxc-attach
+       directamente. -->
+  <action id="io.furios.FuriModem.Lxc">
+    <description>Control the modem container</description>
+    <message>Authentication is required to control the modem container</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/furimodem-debug/fmd-lxc</annotate>
+  </action>
+
+  <!-- Estado del falseo LPP: sólo lee md1img_a y la imagen de serie (y guarda
+       en /run/md1img/stock-sha256 el sha256 de esta), así que no pide
+       contraseña en la sesión activa. -->
+  <action id="io.furios.FuriModem.ModemStatus">
+    <description>Read the modem firmware status</description>
+    <description xml:lang="es">Leer el estado del firmware del módem</description>
+    <message>Authentication is required to read the modem firmware partition</message>
+    <message xml:lang="es">Hace falta autenticarse para leer la partición del firmware del módem</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/furimodem-debug/lppguard-tech.sh</annotate>
+  </action>
+
+  <!-- Activar/desactivar el falseo LPP: escribe md1img_a (fmd-modem-image
+       stock|apply). Siempre con contraseña de administrador, recordada un
+       rato (auth_admin_keep). -->
+  <action id="io.furios.FuriModem.ModemImage">
+    <description>Write the modem firmware image</description>
+    <description xml:lang="es">Escribir la imagen del firmware del módem</description>
+    <message>Authentication is required to write the modem firmware partition</message>
+    <message xml:lang="es">Hace falta autenticarse para escribir la partición del firmware del módem</message>
+    <defaults>
+      <allow_any>auth_admin_keep</allow_any>
+      <allow_inactive>auth_admin_keep</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/furimodem-debug/fmd-modem-image</annotate>
+  </action>
+</policyconfig>

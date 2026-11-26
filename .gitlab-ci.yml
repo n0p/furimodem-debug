@@ -1,0 +1,34 @@
+# .deb para el teléfono (arm64) compilado cruzado en un contenedor Debian
+# trixie: multiarch para GTK4/libadwaita de arm64, rustc/cargo de Debian con
+# libstd-rust-dev:arm64, fuentes de crates vendorizadas (sin red en cargo).
+#
+# Si el runner es arm64 nativo funciona igual (rules detecta build == host).
+stages: [build]
+
+variables:
+  DEBIAN_FRONTEND: noninteractive
+  DEBEMAIL: n0p@users.noreply.github.com
+  DEBFULLNAME: n0p
+
+deb:arm64:
+  stage: build
+  image: debian:trixie
+  script:
+    - dpkg --add-architecture arm64
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends dpkg-dev devscripts crossbuild-essential-arm64 ca-certificates git
+    # rustc/cargo de Debian ANTES de build-dep: si no, apt satisface
+    # rustc:native con rustc-web (la toolchain 1.96 de Firefox) y la std de
+    # arm64 (libstd-rust-dev:arm64, 1.85) no casa con ella
+    - apt-get install -y -qq --no-install-recommends rustc cargo libstd-rust-dev:arm64
+    - apt-get build-dep -y -a arm64 ./
+    # versión única y creciente por pipeline para que dpkg -i actualice; la
+    # base es la del changelog (el postinst compara contra ella)
+    - dch -v "$(dpkg-parsechangelog -S Version)+ci${CI_PIPELINE_IID}.${CI_COMMIT_SHORT_SHA}" -D unstable --force-distribution "Build de CI (${CI_COMMIT_REF_NAME} ${CI_COMMIT_SHORT_SHA})"
+    - dpkg-buildpackage -a arm64 -us -uc -b
+    - mkdir -p dist && mv ../furimodem-debug_*.deb ../furimodem-debug_*.changes ../furimodem-debug_*.buildinfo dist/
+    - dpkg-deb -I dist/*.deb && dpkg-deb -c dist/*.deb
+  artifacts:
+    name: "furimodem-debug-${CI_COMMIT_SHORT_SHA}"
+    paths: [dist/]
+    expire_in: 30 days

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -e
+
+# Hasta 0.1.0 (y sus builds 0.1.0+ci*/0.1.0+local*) dh_installsystemduser
+# habilitaba furimodem-ids.service para todos los usuarios
+# (/etc/systemd/user/default.target.wants). Ahora se instala sin habilitar y
+# se controla desde la pestaña IDS de fmd-gui, así que al actualizar desde
+# esas versiones se quita ese enlace. Con deb-systemd-helper (y no a mano)
+# para que su estado quede coherente y el bloque de debhelper de abajo vea la
+# unidad deshabilitada y no la vuelva a habilitar: por eso va antes de él.
+# Ojo: no escribir aquí el marcador de debhelper ni en comentarios, que
+# dh_installdeb lo sustituye en cualquier sitio.
+# Idempotente: sin enlace no hace nada, y no corre en instalaciones nuevas ni
+# al reinstalar la misma versión. No se para nada: la instancia de cada
+# usuario sigue hasta que cierre sesión o la pare desde la app.
+if [ "$1" = "configure" ] && dpkg --compare-versions "$2" lt-nl "0.1.1~"; then
+	deb-systemd-helper --user disable furimodem-ids.service >/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

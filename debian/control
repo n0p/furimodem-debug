@@ -1,0 +1,30 @@
+Source: furimodem-debug
+Section: utils
+Priority: optional
+Maintainer: GranPC <jesus@dabbleam.com>
+# rustc/cargo: los normales de Debian (no rustc-web, cuya std no existe para
+# la arquitectura cruzada); ver debian/rules
+Build-Depends: debhelper-compat (= 13),
+               cargo:native,
+               rustc:native,
+               libstd-rust-dev,
+               pkgconf,
+               libgtk-4-dev,
+               libadwaita-1-dev (>= 1.5)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/n0p/furimodem-debug
+
+Package: furimodem-debug
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, lxc, pkexec | policykit-1
+Description: IDS y volcador de trazas del módem MediaTek (FuriPhone FLX1)
+ Trazas DHL del módem del contenedor android decodificadas con la base de
+ datos del BSP, vista en vivo (GTK4/libadwaita) con filtros por categoría,
+ familia y módulo, captura a fichero, control del modo debug del módem por
+ pkexec y un IDS (fmd-ids, servicio systemd de usuario) que alerta de
+ peticiones de localización LPP y otros eventos sospechosos.
+ .
+ Los binarios propietarios del logger del módem (emdlogger1_new,
+ libmdloggerrecycle.so, libccci_util_sys.so) no van en el paquete: se buscan
+ en /usr/share/furimodem-debug/bins o en ~/furimodem-debug/bins.

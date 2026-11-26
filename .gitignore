@@ -1,0 +1,10 @@
+target/
+bin/*.rs.bk
+# empaquetado
+debian/furimodem-debug/
+debian/cargo_home/
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/debhelper-build-stamp
+dist/

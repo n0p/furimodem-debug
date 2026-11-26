@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=FuriModem Debug
+Comment=IDS y volcador L2 del módem
+Exec=fmd-gui
+Icon=network-cellular-symbolic
+Terminal=false
+Type=Application
+Categories=Network;Utility;
+StartupWMClass=es.n0p.furimodem_debug_rs

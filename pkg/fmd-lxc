@@ -1,0 +1,9 @@
+#!/bin/sh
+# fmd-lxc - ejecuta un comando dentro del contenedor del módem.
+#
+# Se invoca con pkexec (acción polkit io.furios.FuriModem.Lxc). pkexec limpia
+# el entorno y fija argv[0], así que el comando llega como "$@".
+#
+# El contenedor es `android` (stack MTK), no `andromeda` (Waydroid).
+# -P explícito: sin él lxc-attach busca en ~/.local/share/lxc y falla.
+exec /usr/bin/lxc-attach -P /var/lib/lxc -n android -- sh -c "$*"

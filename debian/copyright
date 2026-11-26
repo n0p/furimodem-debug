@@ -1,0 +1,21 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: furimodem-debug
+Source: https://github.com/n0p/furimodem-debug
+
+Files: *
+Copyright: 2026 sloperators
+License: GPL-3.0-only
+ El código propio se distribuye bajo GPL-3.0-only; el texto completo está en
+ el fichero LICENSE del repositorio. En sistemas Debian, en
+ /usr/share/common-licenses/GPL-3.
+
+Files: data/filters/*
+Copyright: MediaTek Inc.
+License: proprietary
+ Filtros catcher del BSP del módem (datos binarios).
+
+Files: vendor/*
+Copyright: los autores de cada crate (ver vendor/<crate>/Cargo.toml)
+License: MIT or Apache-2.0
+ Crates de crates.io vendorizados para compilar sin red; cada uno conserva
+ su licencia en su directorio.
